@@ -1,0 +1,732 @@
+const express = require("express")
+const bodyParser = require("body-parser")
+const router = require("./router")
+
+const app = express()
+
+app.use(bodyParser.urlencoded({extended:true}))
+app.use(bodyParser.json())
+
+app.use("/",router)
+
+app.listen(3000,()=>{
+ console.log("5ch clone started")
+})
+
+const express = require("express")
+const fs = require("fs")
+const path = require("path")
+
+const createID = require("./utils/id")
+const datStorage = require("../storage/datStorage")
+const subjectStorage = require("../storage/subjectStorage")
+
+const router = express.Router()
+
+function datPath(board,thread){
+
+ return path.join(
+  __dirname,
+  "../boards",
+  board,
+  "dat",
+  thread + ".dat"
+ )
+
+}
+
+function subjectPath(board){
+
+ return path.join(
+  __dirname,
+  "../boards",
+  board,
+  "subject.txt"
+ )
+
+}
+
+router.get("/:board/",(req,res)=>{
+
+ const board=req.params.board
+
+ const subject = subjectStorage.read(subjectPath(board))
+
+ res.type("text/plain").send(subject)
+
+})
+
+router.get("/:board/dat/:thread.dat",(req,res)=>{
+
+ const board=req.params.board
+ const thread=req.params.thread
+
+ const dat = datStorage.read(datPath(board,thread))
+
+ res.type("text/plain").send(dat)
+
+})
+
+router.post("/bbs/create",(req,res)=>{
+
+ const board=req.body.bbs
+ const title=req.body.subject
+ const name=req.body.name || "名無しさん"
+ const mail=req.body.mail
+ const message=req.body.MESSAGE
+
+ const threadId=Date.now()
+
+ const id=createID(req.ip)
+
+ const line=
+ `${name}<>${mail}<>${new Date().toLocaleString()} ID:${id}<>${message}<>${title}\n`
+
+ datStorage.write(
+  datPath(board,threadId),
+  line
+ )
+
+ subjectStorage.append(
+  subjectPath(board),
+  `${threadId}.dat<>${title} (1)\n`
+ )
+
+ res.send("thread created")
+
+})
+
+router.post("/bbs/post",(req,res)=>{
+
+ const board=req.body.bbs
+ const thread=req.body.key
+ const name=req.body.name || "名無しさん"
+ const mail=req.body.mail
+ const message=req.body.MESSAGE
+
+ const dat=datStorage.read(
+  datPath(board,thread)
+ )
+
+ const lines=dat.split("\n").filter(v=>v)
+
+ if(lines.length >= 1000){
+  return res.send("1000 reached")
+ }
+
+ const id=createID(req.ip)
+
+ const line=
+ `${name}<>${mail}<>${new Date().toLocaleString()} ID:${id}<>${message}<>\n`
+
+ datStorage.append(
+  datPath(board,thread),
+  line
+ )
+
+ res.send("posted")
+
+})
+
+module.exports = router
+
+const crypto = require("crypto")
+
+function createID(ip){
+
+ const seed = ip + new Date().toDateString()
+
+ return crypto
+  .createHash("md5")
+  .update(seed)
+  .digest("hex")
+  .slice(0,8)
+
+}
+
+module.exports = createID
+
+const fs = require("fs")
+
+exports.read = function(path){
+
+ if(!fs.existsSync(path)) return ""
+
+ return fs.readFileSync(path,"utf8")
+
+}
+
+exports.write = function(path,data){
+
+ fs.writeFileSync(path,data)
+
+}
+
+exports.append = function(path,data){
+
+ fs.appendFileSync(path,data)
+
+}
+
+const fs = require("fs")
+
+exports.read = function(path){
+
+ if(!fs.existsSync(path)) return ""
+
+ return fs.readFileSync(path,"utf8")
+
+}
+{
+ "name":"5chclone",
+ "version":"1.0.0",
+ "main":"server/app.js",
+ "dependencies":{
+  "express":"^4.18.2",
+  "body-parser":"^1.20.2"
+ }
+}
+const crypto = require("crypto")
+
+function createTrip(name){
+
+ if(!name.includes("#")) return name
+
+ const [base,key] = name.split("#")
+
+ const trip = crypto
+   .createHash("sha1")
+   .update(key)
+   .digest("hex")
+   .slice(0,10)
+
+ return base + " ◆" + trip
+
+}
+
+module.exports = createTrip
+server/utils/anchor.js
+
+レスアンカー
+
+function convertAnchor(text){
+
+ return text.replace(/>>(\d+)/g,(match,num)=>{
+
+  return `<a href="#res${num}">&gt;&gt;${num}</a>`
+
+ })
+
+}
+
+module.exports = convertAnchor
+router.js 変更（主要部分）
+const createTrip = require("./utils/trip")
+const convertAnchor = require("./utils/anchor")
+
+投稿処理を変更
+
+router.post("/bbs/post",(req,res)=>{
+
+ const board=req.body.bbs
+ const thread=req.body.key
+ let name=req.body.name || "名無しさん"
+ const mail=req.body.mail
+ let message=req.body.MESSAGE
+
+ name = createTrip(name)
+ message = convertAnchor(message)
+
+ const dat=datStorage.read(
+  datPath(board,thread)
+ )
+
+ const lines=dat.split("\n").filter(v=>v)
+
+ if(lines.length >= 1000){
+  return res.send("1000 reached")
+ }
+
+ const id=createID(req.ip)
+
+ const line=
+ `${name}<>${mail}<>${new Date().toLocaleString()} ID:${id}<>${message}<>\n`
+
+ datStorage.append(
+  datPath(board,thread),
+  line
+ )
+
+ res.send("posted")
+
+})
+subject.txt 更新関数
+
+storage/subjectStorage.js
+
+exports.updateCount = function(path,thread){
+
+ const fs = require("fs")
+
+ const lines = fs.readFileSync(path,"utf8")
+  .split("\n")
+  .filter(v=>v)
+
+ const updated = lines.map(line=>{
+
+  if(line.startsWith(thread+".dat")){
+
+   const match=line.match(/\((\d+)\)/)
+
+   const count=parseInt(match[1])+1
+
+   return line.replace(/\(\d+\)/,"("+count+")")
+
+  }
+
+  return line
+
+ })
+
+ fs.writeFileSync(path,updated.join("\n"))
+
+}
+
+投稿後に呼ぶ
+
+subjectStorage.updateCount(
+ subjectPath(board),
+ thread
+)
+HTMLスレッド表示追加
+
+routerに追加
+
+router.get("/:board/read/:thread",(req,res)=>{
+
+ const board=req.params.board
+ const thread=req.params.thread
+
+ const dat=datStorage.read(
+  datPath(board,thread)
+ )
+
+ const lines=dat.split("\n").filter(v=>v)
+
+ let html="<h1>thread</h1>"
+
+ lines.forEach((l,i)=>{
+
+  const p=l.split("<>")
+
+  html += `
+  <div id="res${i+1}">
+  ${i+1} 名前:${p[0]} ${p[2]}<br>
+  ${p[3]}
+  </div>
+  <hr>
+  `
+
+ })
+
+ res.send(html)
+
+})
+スレッド一覧HTML
+
+routerに追加
+function checkSpam(message,config){
+
+ for(const word of config.ngWords){
+
+  if(message.includes(word)){
+   return true
+  }
+
+ }
+
+ return false
+}
+
+module.exports = checkSpam
+server/utils/gzip.js
+const zlib = require("zlib")
+
+function gzip(data){
+
+ return zlib.gzipSync(data)
+
+}
+
+module.exports = gzip
+server/services/threadManager.js
+
+スレッド保持数と過去ログ
+
+const fs = require("fs")
+const path = require("path")
+
+function manageThreads(board){
+
+ const subjectPath =
+  path.join(__dirname,"../../boards",board,"subject.txt")
+
+ const archiveDir =
+  path.join(__dirname,"../../archive",board)
+
+ if(!fs.existsSync(archiveDir)){
+  fs.mkdirSync(archiveDir,{recursive:true})
+ }
+
+ const lines = fs.readFileSync(subjectPath,"utf8")
+  .split("\n")
+  .filter(v=>v)
+
+ const config = require("../../config/boards.json")[board]
+
+ if(lines.length <= config.maxThreads) return
+
+ const overflow = lines.slice(config.maxThreads)
+
+ overflow.forEach(line=>{
+
+  const dat=line.split("<>")[0]
+
+  const datPath=
+   path.join(__dirname,"../../boards",board,"dat",dat)
+
+  const archivePath=
+   path.join(archiveDir,dat)
+
+  if(fs.existsSync(datPath)){
+   fs.renameSync(datPath,archivePath)
+  }
+
+ })
+
+ const updated = lines.slice(0,config.maxThreads)
+
+ fs.writeFileSync(subjectPath,updated.join("\n"))
+
+}
+
+module.exports = manageThreads
+router.js 追加（NGワード）
+const checkSpam = require("./utils/spam")
+const boards = require("../config/boards.json")
+
+投稿前チェック
+
+const boardConfig = boards[board]
+
+if(checkSpam(message,boardConfig)){
+ return res.send("NGワードが含まれています")
+}
+router.js 追加（スレ管理）
+
+スレ作成後
+
+const manageThreads = require("./services/threadManager")
+
+manageThreads(board)
+gzip対応
+
+dat取得部分を変更
+
+const gzip = require("./utils/gzip")
+
+router.get("/:board/dat/:thread.dat",(req,res)=>{
+
+ const board=req.params.board
+ const thread=req.params.thread
+
+ const dat = datStorage.read(datPath(board,thread))
+
+ const gz = gzip(dat)
+
+ res.set("Content-Encoding","gzip")
+ res.type("text/plain")
+ res.send(gz)
+
+})
+簡易スパム防止（IP投稿間隔）
+
+spam.jsに追加
+
+const postMap = {}
+
+function rateLimit(ip){
+
+ const now = Date.now()
+
+ if(postMap[ip] && now - postMap[ip] < 5000){
+  return false
+ }
+
+ postMap[ip]=now
+
+ return true
+}
+
+module.exports.rateLimit = rateLimit
+
+routerで使用
+
+const {rateLimit} = require("./utils/spam")
+
+if(!rateLimit(req.ip)){
+ return res.send("投稿間隔が短すぎます")
+}
+router.get("/:board/list",(req,res)=>{
+
+ const board=req.params.board
+
+ const subject = subjectStorage.read(
+  subjectPath(board)
+ )
+
+ const lines=subject.split("\n").filter(v=>v)
+
+ let html="<h1>threads</h1>"
+
+ lines.forEach(l=>{
+
+  const [dat,title]=l.split("<>")
+
+  const id=dat.replace(".dat","")
+
+  html+=`<a href="/${board}/read/${id}">${title}</a><br>`
+
+ })
+
+ res.send(html)
+
+})
+
+exports.append = function(path,data){
+
+ fs.appendFileSync(path,data)
+
+}
+config/boards.json
+:100:
+クリックしてリアクション
+:thumbsup:
+クリックしてリアクション
+:thumbsdown:
+クリックしてリアクション
+リアクションを付ける
+編集
+転送
+その他
+[16:59]2026年3月14日 土曜日 16:59
+{
+ "news":{
+  "maxThreads":100,
+  "maxPosts":1000,
+  "ngWords":[
+   "spam",
+   "viagra",
+   "casino"
+  ]
+ }
+}
+const redis = require("redis")
+
+const client = redis.createClient()
+
+client.connect()
+
+async function get(key){
+
+ return await client.get(key)
+
+}
+
+async function set(key,value){
+
+ await client.set(key,value)
+
+}
+
+module.exports = {get,set}
+AA対応
+
+server/utils/aa.js
+
+function convertAA(text){
+
+ return text
+  .replace(/ /g,"&nbsp;")
+  .replace(/\n/g,"<br>")
+
+}
+
+module.exports = convertAA
+WebSocketリアルタイム更新
+
+server/websocket/socket.js
+
+const {Server} = require("socket.io")
+
+function init(server){
+
+ const io = new Server(server)
+
+ io.on("connection",(socket)=>{
+
+  console.log("user connected")
+
+ })
+
+ return io
+
+}
+
+module.exports = init
+app.js 更新
+const http = require("http")
+const socketInit = require("./websocket/socket")
+
+const server = http.createServer(app)
+
+const io = socketInit(server)
+
+app.set("io",io)
+
+server.listen(3000)
+
+投稿時に通知
+
+req.app.get("io").emit("newPost",{
+ thread,
+ message
+})
+管理者パネル
+
+admin/adminRouter.js
+
+const express = require("express")
+const fs = require("fs")
+
+const router = express.Router()
+
+router.get("/",(req,res)=>{
+
+ res.send(`
+ <h1>admin</h1>
+
+ <form method="POST" action="/admin/createBoard">
+ 板名 <input name="board">
+ <button>create</button>
+ </form>
+
+ `)
+
+})
+
+router.post("/createBoard",(req,res)=>{
+
+ const board=req.body.board
+
+ fs.mkdirSync(`boards/${board}/dat`,{recursive:true})
+
+ fs.writeFileSync(`boards/${board}/subject.txt`,"")
+
+ res.send("board created")
+
+})
+
+module.exports = router
+
+app.jsに追加
+
+const adminRouter = require("../admin/adminRouter")
+
+app.use("/admin",adminRouter)
+5ch風 UI
+
+public/style.css
+
+body{
+ background:#efefef;
+ font-family:MS PGothic;
+}
+
+a{
+ color:blue;
+ text-decoration:none;
+}
+
+.thread{
+ margin:10px;
+ padding:10px;
+ border-bottom:1px solid #ccc;
+}
+フロントJS
+
+public/script.js
+
+const socket = io()
+
+socket.on("newPost",(data)=>{
+
+ console.log("new post",data)
+
+ location.reload()
+
+})
+レス番号リンク
+
+HTML生成部分
+
+html += `
+<div id="res${i+1}" class="thread">
+
+<a href="#res${i+1}">
+${i+1}
+</a>
+
+名前:${p[0]}
+
+${p[2]}
+
+<br>
+
+${p[3]}
+
+</div>
+`
+ログ検索
+
+routerに追加
+
+router.get("/search",(req,res)=>{
+
+ const q=req.query.q
+
+ const fs=require("fs")
+
+ let results=[]
+
+ const boards=fs.readdirSync("boards")
+
+ boards.forEach(board=>{
+
+  const files=fs.readdirSync(`boards/${board}/dat`)
+
+  files.forEach(file=>{
+
+   const dat=fs.readFileSync(`boards/${board}/dat/${file}`,"utf8")
+
+   if(dat.includes(q)){
+    results.push(file)
+   }
+
+  })
+
+ })
+
+ res.json(results)
+
+})
